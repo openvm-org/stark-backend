@@ -7,7 +7,7 @@ use openvm_cuda_common::{
 };
 use openvm_stark_backend::{
     p3_util::log2_strict_usize,
-    prover::{stacked_pcs::StackedLayout, MatrixDimensions},
+    prover::{stacked_pcs::StackedLayout, MatrixDimensions, StackedPcsError},
 };
 use tracing::instrument;
 
@@ -59,7 +59,7 @@ pub fn stacked_commit<MH: GpuMerkleHash + MerkleTreeConstructor>(
     let mut mem = MemTracker::start("prover.stacked_commit");
     mem.tracing_info("before stacked_commit");
     mem.reset_peak();
-    let layout = get_stacked_layout(l_skip, n_stack, traces);
+    let layout = get_stacked_layout(l_skip, n_stack, traces)?;
     tracing::info!(
         height = layout.height(),
         width = layout.width(),
@@ -97,7 +97,7 @@ pub fn stacked_matrix(
     traces: &[&DeviceMatrix<F>],
     device_ctx: &GpuDeviceCtx,
 ) -> Result<(PleMatrix<F>, StackedLayout), ProverError> {
-    let layout = get_stacked_layout(l_skip, n_stack, traces);
+    let layout = get_stacked_layout(l_skip, n_stack, traces)?;
     let matrix = stack_traces(&layout, traces, device_ctx)?;
     Ok((matrix, layout))
 }
@@ -106,7 +106,7 @@ pub(crate) fn get_stacked_layout(
     l_skip: usize,
     n_stack: usize,
     traces: &[&DeviceMatrix<F>],
-) -> StackedLayout {
+) -> Result<StackedLayout, StackedPcsError> {
     let sorted_meta = traces
         .iter()
         .map(|trace| {
@@ -116,7 +116,7 @@ pub(crate) fn get_stacked_layout(
         })
         .collect_vec();
     debug_assert!(sorted_meta.is_sorted_by(|a, b| a.1 >= b.1));
-    StackedLayout::new(l_skip, l_skip + n_stack, sorted_meta).unwrap()
+    StackedLayout::new(l_skip, l_skip + n_stack, sorted_meta)
 }
 
 pub(crate) fn stack_traces(

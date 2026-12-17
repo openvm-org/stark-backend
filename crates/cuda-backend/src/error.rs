@@ -1,4 +1,5 @@
 use openvm_cuda_common::error::{CudaError, MemCopyError};
+use openvm_stark_backend::prover::StackedPcsError;
 use thiserror::Error;
 
 use crate::{
@@ -16,6 +17,8 @@ pub enum ProverError {
     StreamSynchronize(CudaError),
     #[error("collapse_strided_matrix: {0}")]
     CollapseStrided(CudaError),
+    #[error("Stacked layout: {0}")]
+    StackedLayout(#[from] StackedPcsError),
     #[error("Stack traces: {0}")]
     StackTraces(#[from] StackTracesError),
     #[error("MerkleTree: {0}")]
