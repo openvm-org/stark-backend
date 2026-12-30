@@ -147,6 +147,8 @@ ctor = "0.5"
 tokio = { version = "1", default-features = false }
 toml = "0.8.14"
 metrics-tracing-context = "0.16.0"
+# metrics-tracing-context allows 0.1.7, whose atomic try_update requires Rust 1.95.
+lockfree-object-pool = "=0.1.6"
 metrics-util = "0.17.0"
 metrics-exporter-prometheus = "0.15.3"
 rustls = { version = "0.23", default-features = false }
