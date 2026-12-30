@@ -555,13 +555,16 @@ fn test_defrag_tail_regions_returned() {
     pool.free_internal(ptrs[2]).unwrap();
     pool.free_internal(ptrs[4]).unwrap();
 
-    // Request 5 pages -> defrag takes 2+2+1, leaving 1 page as tail
+    // Keep the last two pages mapped and extend them with two pages from the first
+    // region and one from the middle. The other middle page stays in place.
     let memory_before = pool.memory_usage();
     let ptr_5 = pool.malloc_internal(5 * page_size, &stream).unwrap();
+    assert_eq!(ptr_5, ptrs[4]);
     assert_eq!(pool.memory_usage(), memory_before, "No new pages needed");
 
     // Verify tail exists: can allocate 1 more without new allocation
     let ptr_1 = pool.malloc_internal(page_size, &stream).unwrap();
+    assert_eq!(ptr_1 as usize, ptrs[2] as usize + page_size);
     assert_eq!(pool.memory_usage(), memory_before, "Tail page reused");
 
     // Now requesting more requires new allocation

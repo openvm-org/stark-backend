@@ -1,6 +1,7 @@
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, HashMap},
     ffi::c_void,
     sync::Arc,
@@ -454,8 +455,12 @@ impl VirtualMemoryPool {
             .insert(ptr, FreeRegionMeta { size, ..region });
     }
 
-    /// Return the base address of a virtual hole large enough for `requested` bytes.
-    fn take_unmapped_region(&mut self, requested: usize) -> Result<CUdeviceptr, MemoryError> {
+    /// Return the mapping destination and the number of bytes already mapped just before it.
+    fn take_unmapped_region(
+        &mut self,
+        requested: usize,
+        reuse_stream: Option<&StreamGuard>,
+    ) -> Result<(CUdeviceptr, usize), MemoryError> {
         debug_assert!(requested != 0);
         debug_assert_eq!(requested % self.page_size, 0);
 
@@ -466,18 +471,28 @@ impl VirtualMemoryPool {
             });
         }
 
-        if let Some((&addr, &size)) = self
-            .unmapped_regions
-            .iter()
-            .filter(|(_, region_size)| **region_size >= requested)
-            .min_by_key(|(_, region_size)| *region_size)
+        // Extending a same-stream free region avoids setting access and later unmapping
+        // those pages. Prefer the largest such prefix, then the smallest fitting hole.
+        let holes = self.unmapped_regions.iter().map(|(&addr, &size)| {
+            let prefix = self
+                .free_regions
+                .range(..addr)
+                .next_back()
+                .filter(|(ptr, r)| Some(&r.stream) == reuse_stream && **ptr + r.size as u64 == addr)
+                .map_or(0, |(_, r)| r.size);
+            (addr, size, prefix)
+        });
+        if let Some((addr, size, prefix)) = holes
+            .filter(|&(_, size, prefix)| prefix < requested && size >= requested - prefix)
+            .min_by_key(|&(_, size, prefix)| (Reverse(prefix), size))
         {
+            let needed = requested - prefix;
             self.unmapped_regions.remove(&addr);
-            if size > requested {
+            if size > needed {
                 self.unmapped_regions
-                    .insert(addr + requested as u64, size - requested);
+                    .insert(addr + needed as u64, size - needed);
             }
-            return Ok(addr);
+            return Ok((addr, prefix));
         }
 
         let addr = unsafe {
@@ -488,7 +503,7 @@ impl VirtualMemoryPool {
         };
         self.roots.push(addr);
         self.insert_unmapped_region(addr + requested as u64, self.va_size - requested);
-        Ok(addr)
+        Ok((addr, 0))
     }
 
     /// Insert a hole back into the unmapped set, coalescing with neighbors.
@@ -564,8 +579,9 @@ impl VirtualMemoryPool {
             ByteSize::b(total_free_size as u64),
         );
 
-        // Find a best fit unmapped region
-        let dst = self.take_unmapped_region(requested)?;
+        // When growing the pool, free_region_insert already coalesces the new pages.
+        let reuse_stream = (total_free_size >= requested).then_some(stream);
+        let (dst, prefix) = self.take_unmapped_region(requested, reuse_stream)?;
         // Sentinel value until we have a valid free region pointer from allocation
         let mut allocated_ptr = CUdeviceptr::MAX;
 
@@ -635,6 +651,9 @@ impl VirtualMemoryPool {
             debug_assert!(merged_size >= allocate_size);
             allocated_ptr = merged_ptr;
             allocate_size = merged_size;
+        } else if prefix > 0 {
+            allocated_ptr = dst - prefix as u64;
+            allocate_size = prefix;
         }
 
         let mut remaining = requested.saturating_sub(allocate_size);

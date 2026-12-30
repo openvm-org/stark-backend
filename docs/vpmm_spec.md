@@ -183,13 +183,13 @@ Allocations occur during initialization (preallocation) and on-demand when the p
 
 Triggered when Phase 1 fails. The defragmentation flow is deterministic and minimizes synchronization:
 
-1. **Take a hole** — `take_unmapped_region` returns the smallest unmapped interval ≥ `requested`. If none exists, we reserve another VA chunk and carve the hole out of it.
+1. **Take a hole** — When free pages cover the request, keep the largest same-stream free region that can grow into the hole immediately after it. Reserve only the missing bytes in that hole and exclude the retained region from harvesting. Break ties by smallest hole. Otherwise take the smallest hole that fits the full request, reserving another VA chunk if necessary.
 2. **Allocate shortfall** — compute the page shortfall (`requested - free_bytes`). Allocate that many physical pages and map them into the beginning of the hole.
 3. **Harvest free regions** — iterate `free_regions` with priority:
    * **Current stream first** (no wait needed — stream ordering guarantees safety)
    * **Other streams ordered by `id`** (oldest first)
    
-   For each region from another stream with a non-completed event, call `default_stream_wait(&event)` to insert a GPU-side dependency (no CPU blocking). Detach only the portion we need (`take = min(remaining, region.size)`). Reinsert the leftover tail (if any) back into `free_regions` with the original stream but a new event/id. Stop once the total `take` covers the remainder of the request.
+   For each region from another stream with a non-completed event, call `default_stream_wait(&event)` to insert a GPU-side dependency (no CPU blocking). Detach only the portion we need (`take = min(remaining, region.size)`). Reinsert the leftover tail (if any) back into `free_regions` with its original stream, event and id. Stop once the total `take` covers the remainder of the request.
 4. **Double-map into the hole** — map the harvested pages (page by page) contiguously into the hole. The old VAs remain mapped temporarily (double-mapping). Add each old VA + event to `zombie_regions` for async cleanup later. The combined span becomes the new free region for the requesting stream.
 
 **Key insight:** CUDA VMM allows the same physical allocation to be mapped to multiple VAs simultaneously. This enables async unmap — we map to the new VA immediately, and unmap the old VA later when its event completes.
