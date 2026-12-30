@@ -30,6 +30,7 @@ dashmap.workspace = true
 tracing-subscriber = { workspace = true, features = ["std", "env-filter"] }
 tracing-forest = { workspace = true, features = ["ansi", "smallvec"] }
 metrics-tracing-context.workspace = true
+lockfree-object-pool.workspace = true
 metrics-util.workspace = true
 metrics-exporter-prometheus = { workspace = true, features = [
   "push-gateway",
